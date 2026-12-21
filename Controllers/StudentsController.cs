@@ -1,89 +1,33 @@
-using Azure;
-using Azure.Data.Tables;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using WebApp.Data;
 
-namespace AzureStorageApi.Controllers;
-
-public record StudentRequest(string Name, string Grade, string Group);
-public record StudentResponse(string Id, string Group, string? Name, string? Grade);
+namespace WebApp.Controllers;
 
 [ApiController]
-[Route("api/students")]
-public class StudentsController : ControllerBase
+[Route("api/students-db")]
+public class StudentsDbController(AppDbContext context) : ControllerBase
 {
-    private const string TableName = "students";
-    private readonly TableServiceClient _tableService;
-    private readonly ILogger<StudentsController> _logger;
-
-    public StudentsController(TableServiceClient tableService, ILogger<StudentsController> logger)
-    {
-        _tableService = tableService;
-        _logger = logger;
-    }
-
-    private async Task<TableClient> GetTableAsync()
-    {
-        var table = _tableService.GetTableClient(TableName);
-        await table.CreateIfNotExistsAsync();
-        return table;
-    }
-
-    private static StudentResponse ToResponse(TableEntity e) =>
-        new(e.RowKey, e.PartitionKey, e.GetString("Name"), e.GetString("Grade"));
+    [HttpGet]
+    public async Task<IActionResult> GetAll() =>
+        Ok(await context.Students.ToListAsync());
 
     [HttpPost]
-    public async Task<IActionResult> Add(StudentRequest request)
+    public async Task<IActionResult> Create(Student student)
     {
-        if (string.IsNullOrWhiteSpace(request.Name) || string.IsNullOrWhiteSpace(request.Group))
-            return BadRequest("Name and Group are required");
-
-        var table = await GetTableAsync();
-        var id = Guid.NewGuid().ToString();
-
-        var entity = new TableEntity(request.Group, id)
-        {
-            { "Name", request.Name },
-            { "Grade", request.Grade }
-        };
-        await table.AddEntityAsync(entity);
-
-        _logger.LogInformation("Added student {Id} to group {Group}", id, request.Group);
-        return Ok(new StudentResponse(id, request.Group, request.Name, request.Grade));
+        context.Students.Add(student);
+        await context.SaveChangesAsync();
+        return Ok(student);
     }
 
-    [HttpGet]
-    public async Task<IActionResult> GetAll()
+    [HttpDelete("{id:int}")]
+    public async Task<IActionResult> Delete(int id)
     {
-        var table = await GetTableAsync();
-        var students = new List<StudentResponse>();
-        await foreach (var entity in table.QueryAsync<TableEntity>())
-        {
-            students.Add(ToResponse(entity));
-        }
-        return Ok(students);
-    }
+        var student = await context.Students.FindAsync(id);
+        if (student is null) return NotFound();
 
-    [HttpGet("{group}/{id}")]
-    public async Task<IActionResult> GetOne(string group, string id)
-    {
-        var table = await GetTableAsync();
-        try
-        {
-            var response = await table.GetEntityAsync<TableEntity>(group, id);
-            return Ok(ToResponse(response.Value));
-        }
-        catch (RequestFailedException ex) when (ex.Status == 404)
-        {
-            return NotFound();
-        }
-    }
-
-    [HttpDelete("{group}/{id}")]
-    public async Task<IActionResult> Delete(string group, string id)
-    {
-        var table = await GetTableAsync();
-        await table.DeleteEntityAsync(group, id);
-        _logger.LogInformation("Deleted student {Id} from group {Group}", id, group);
-        return NoContent();
+        context.Students.Remove(student);
+        await context.SaveChangesAsync();
+        return Ok();
     }
 }
